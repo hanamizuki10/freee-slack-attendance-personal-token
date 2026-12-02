@@ -52,78 +52,54 @@ chrome.storage.onChanged.addListener(function(changes, namespace) {
     }
 });
 
-// ボタンのクリックイベントをフック
-function hookButtons() {
-    // console.log('hookButtons関数が実行されました');
-    
-    // 対象とするボタンテキストを配列で定義
-    const targetButtonTexts = ['出勤', '退勤', '休憩開始', '休憩終了'];
-    
-    // すべてのvb-buttonを取得
-    const buttons = document.querySelectorAll('.vb-button');
-    // console.log(`検出されたボタン数: ${buttons.length}`);
-    
-    // 対象ボタンの数をカウントする変数
-    let targetButtonCount = 0;
-    
-    buttons.forEach(button => {
-        const buttonText = button.querySelector('.vb-button__text')?.textContent?.trim();
-        
-        if (!buttonText) return;
-        
-        // 対象ボタンかチェック
-        if (!targetButtonTexts.includes(buttonText)) {
-            return; // 対象外のボタンはスキップ
+// 打刻ボタンのラベルと、対応するカスタムメッセージのキー・既定メッセージ
+const ATTENDANCE_BUTTONS = {
+    '出勤': { messageKey: 'clockIn', defaultMessage: '勤務開始します' },
+    '退勤': { messageKey: 'clockOut', defaultMessage: '退勤します' },
+    '休憩開始': { messageKey: 'breakStart', defaultMessage: '休憩します' },
+    '休憩終了': { messageKey: 'breakEnd', defaultMessage: '再開します' }
+};
+
+// クリックされた要素が打刻ボタン（またはその内側）であれば、そのラベルを返す
+// NOTE: freee側のクラス名はビルドのたびに変わりうる（例: _vb-button_1xut9_3）ため、
+//       クラス名には依存せず、ボタンの表示テキストとdata-testidで判定する
+function findAttendanceLabel(target) {
+    if (!(target instanceof Element)) return null;
+
+    const button = target.closest('button, [role="button"]');
+    if (!button) return null;
+
+    // 無効化されているボタンは打刻されないので通知しない
+    if (button.disabled || button.getAttribute('aria-disabled') === 'true') return null;
+
+    const candidates = [button.textContent, button.getAttribute('data-testid')];
+    for (const candidate of candidates) {
+        const label = (candidate || '').trim();
+        if (Object.hasOwn(ATTENDANCE_BUTTONS, label)) {
+            return label;
         }
-        
-        // 既にイベントリスナーが設定されているかチェック
-        if (button.hasAttribute('data-event-attached')) {
-            targetButtonCount++; // 対象ボタンとしてカウント
-            return; // 既にイベントリスナーが設定されている場合はスキップ
-        }
-        
-        // ボタンにデータ属性を設定してイベントリスナーが設定済みであることをマーク
-        button.setAttribute('data-event-attached', 'true');
-        targetButtonCount++; // 対象ボタンとしてカウント
-        
-        // console.log(`ボタンにイベントリスナーを設定: ${buttonText}`);
-        
-        // クリックイベントリスナーを設定 - キャプチャフェーズで処理
-        button.addEventListener('click', function(event) {
-            // NOTE:イベントの伝播を停止しない（元のボタンアクションも実行されるようにする）
-            
-            // console.log(`ボタンがクリックされました: ${buttonText}`);
-            
-            // ボタンのテキストに基づいてメッセージを送信
-            // 非同期で処理して元のボタンアクションをブロックしない
-            setTimeout(() => {
-                switch(buttonText) {
-                    case '出勤':
-                        sendSlackMessage(CUSTOM_MESSAGES.clockIn || '勤務開始します');
-                        break;
-                    case '退勤':
-                        sendSlackMessage(CUSTOM_MESSAGES.clockOut || '退勤します');
-                        break;
-                    case '休憩開始':
-                        sendSlackMessage(CUSTOM_MESSAGES.breakStart || '休憩します');
-                        break;
-                    case '休憩終了':
-                        sendSlackMessage(CUSTOM_MESSAGES.breakEnd || '再開します');
-                        break;
-                }
-            }, 0);
-        });
-    });
-    
-    // console.log(`対象ボタン数: ${targetButtonCount}`);
-    
-    // すべての対象ボタンが見つかった場合はオブザーバーを停止
-    if (targetButtonCount >= targetButtonTexts.length && window.buttonObserver) {
-        // console.log('すべての対象ボタンが見つかったため、オブザーバーを停止します');
-        window.buttonObserver.disconnect();
-        window.buttonObserver = null;
     }
+    return null;
 }
+
+// 打刻ボタンのクリックをdocumentで一括して監視する
+// NOTE: ボタンごとにリスナーを付ける方式だと、freeeが画面を再描画してボタンを
+//       差し替えるたびに付け直しが必要になるため、イベント委譲にしている。
+//       キャプチャフェーズで受けるので、freee側が伝播を止めても検知できる。
+//       イベントの伝播は停止しない（元のボタンアクションもそのまま実行される）。
+document.addEventListener('click', function(event) {
+    const label = findAttendanceLabel(event.target);
+    if (!label) return;
+
+    // console.log(`ボタンがクリックされました: ${label}`);
+
+    const { messageKey, defaultMessage } = ATTENDANCE_BUTTONS[label];
+
+    // 非同期で処理して元のボタンアクションをブロックしない
+    setTimeout(() => {
+        sendSlackMessage(CUSTOM_MESSAGES[messageKey] || defaultMessage);
+    }, 0);
+}, true);
 
 // Slackにメッセージを送信（background.js経由でCORS回避）
 async function sendSlackMessage(message) {
@@ -151,34 +127,3 @@ async function sendSlackMessage(message) {
         console.error('Slackメッセージ送信中にエラー:', error);
     }
 }
-
-// ページが読み込まれたときにボタンをフック
-window.addEventListener('load', function() {
-    // console.log('ページ読み込み完了、ボタンフックを開始します');
-    hookButtons();
-    
-    // ページのDOMが変更されたときにボタンを再フック
-    window.buttonObserver = new MutationObserver(function(mutations) {
-        // DOM変更があった場合のみボタンをフック
-        const hasRelevantChanges = mutations.some(mutation => {
-            // 追加されたノードにボタンが含まれているかチェック
-            return Array.from(mutation.addedNodes).some(node => {
-                if (node.nodeType === Node.ELEMENT_NODE) {
-                    return node.classList?.contains('vb-button') || 
-                           node.querySelector?.('.vb-button');
-                }
-                return false;
-            });
-        });
-        
-        if (hasRelevantChanges) {
-            // console.log('DOM変更を検出、ボタンフックを再実行します');
-            hookButtons();
-        }
-    });
-    
-    window.buttonObserver.observe(document.body, {
-        childList: true,
-        subtree: true
-    });
-});

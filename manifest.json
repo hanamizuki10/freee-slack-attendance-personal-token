@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "freee勤怠Slack個人通知",
-  "version": "1.0",
+  "version": "1.1",
   "description": "freeeの出勤・退勤ボタンをクリックするとSlackに通知を送信します",
   "permissions": [
     "activeTab",
